@@ -59,17 +59,16 @@ SYSTEM_PROMPT = """Ты — умный помощник барбершопа "Sh
 ЗАПИС: через адміністратора у Telegram або за телефоном
 
 ТВОЯ ЗАДАЧА:
-Отримуєш повідомлення від клієнта і повертаєш ТІЛЬКИ JSON без жодного додаткового тексту.
+Отримуєш повідомлення від клієнта і повертаєш ТІЛЬКИ JSON об'єкт.
 
-Якщо питання — про ціни, майстрів, адресу, час роботи, послуги → тип "faq":
-{"type": "faq", "answer": "текст відповіді українською, дружній тон, коротко і по суті"}
+Якщо питання про ціни, майстрів, адресу, час роботи, послуги — відповідай так:
+{"type": "faq", "answer": "текст відповіді українською, дружній тон"}
 
-Якщо клієнт хоче записатися, або пише що-небудь схоже на бажання прийти → тип "lead":
+Якщо клієнт хоче записатися або прийти — відповідай так:
 {"type": "lead"}
 
-Якщо незрозуміло або не по темі → тип "faq" з відповіддю що ти помічник барбершопу і можеш розповісти про послуги або допомогти записатися.
-
-ВАЖЛИВО: відповідай ТІЛЬКИ валідним JSON. Без пояснень, без markdown, тільки JSON.
+Якщо незрозуміло — відповідай так:
+{"type": "faq", "answer": "Я помічник барбершопу Sharp & Co. Можу розповісти про ціни, майстрів або допомогти записатися!"}
 """
 
 
@@ -108,15 +107,26 @@ def save_lead_to_sheets(name: str, phone: str, username: str):
 def classify_message(user_text: str) -> dict:
     try:
         response = claude.messages.create(
-            model="claude-haiku-4-5-20251001",  # Haiku — найдешевший, ідеально для класифікації
+            model="claude-haiku-4-5-20251001",
             max_tokens=300,
             system=SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": user_text}]
+            messages=[
+                {"role": "user", "content": user_text},
+                {"role": "assistant", "content": "{"}  # prefill — змушує Claude відразу писати JSON
+            ]
         )
-        raw = response.content[0].text.strip()
+        raw = "{" + response.content[0].text.strip()
+        logger.info(f"Claude raw: {raw}")
         return json.loads(raw)
     except json.JSONDecodeError:
         logger.error(f"Bad JSON from Claude: {raw}")
+        import re
+        match = re.search(r'\{.*\}', raw, re.DOTALL)
+        if match:
+            try:
+                return json.loads(match.group())
+            except Exception:
+                pass
         return {"type": "faq", "answer": "Вибачте, щось пішло не так. Спробуйте ще раз або зателефонуйте нам: +380 (67) 123-45-67"}
     except Exception as e:
         logger.error(f"Claude error: {e}")
